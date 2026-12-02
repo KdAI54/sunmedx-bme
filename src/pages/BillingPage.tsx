@@ -17,7 +17,7 @@ import {
   type PaymentCurrency,
   formatPlanCurrency,
   formatPlanPrice,
-} from '../data/plans.ts';
+} from '../lib/plans.ts';
 import { formatDate } from '../lib/cmms.ts';
 import { Link } from '../lib/router.tsx';
 import type { BillingCycle, PlanId } from '../types/cmms.ts';
@@ -572,7 +572,7 @@ export function BillingPage() {
                       {p.planId} ({p.cycle})
                     </td>
                     <td className="px-4 py-2.5 font-mono">
-                      {formatPlanCurrency(p.amountInr, p.currency || 'INR')}
+                      {formatPlanCurrency(p.amountInr, p.currency === 'USD' ? 'USD' : 'INR')}
                     </td>
                     <td className="px-4 py-2.5 font-mono text-[11px] text-slate-500">
                       {formatDate(p.createdAtIso)}

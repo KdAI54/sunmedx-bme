@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
-import { BLOG_POSTS } from '../data/blogPosts.ts';
+import { BLOG_POSTS } from '../lib/blogPosts.ts';
 import { formatDate } from '../lib/cmms.ts';
 import { Link } from '../lib/router.tsx';
 import { PublicFooter, PublicHeader } from './LandingPage.tsx';

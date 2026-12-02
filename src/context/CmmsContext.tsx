@@ -13,8 +13,8 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { PLANS, remainingTrialDays } from '../data/plans.ts';
-import { createSeedDataset } from '../data/seedFleet.ts';
+import { PLANS, remainingTrialDays } from '../lib/plans.ts';
+import { createSeedDataset } from '../lib/seedFleet.ts';
 import {
   OperationType,
   auth,

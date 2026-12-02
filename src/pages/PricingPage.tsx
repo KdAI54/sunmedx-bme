@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Check, Globe2, IndianRupee } from 'lucide-react';
-import { PLANS, type PaymentCurrency, formatPlanPrice } from '../data/plans.ts';
+import { PLANS, type PaymentCurrency, formatPlanPrice } from '../lib/plans.ts';
 import { Link } from '../lib/router.tsx';
 import { PublicFooter, PublicHeader } from './LandingPage.tsx';
 
