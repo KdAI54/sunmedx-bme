@@ -1,0 +1,604 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection health check document
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Core identity & validation primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'gml87518@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid;
+    }
+
+    // Entity validators
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'hospitalName', 'defaultWorkspaceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'hospitalName', 'defaultWorkspaceId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isStr(data.email, 200) &&
+        isStr(data.fullName, 120) &&
+        (data.role == 'engineer' || (data.role == 'admin' && isAdmin())) &&
+        isStr(data.hospitalName, 160) &&
+        isValidId(data.defaultWorkspaceId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'seeded', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'ownerUid', 'seeded', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isStr(data.name, 160) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.seeded is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return data.keys().hasAll(['planId', 'cycle', 'status', 'assetLimit', 'seatsLimit', 'trialEndsAt', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['planId', 'cycle', 'status', 'assetLimit', 'seatsLimit', 'trialEndsAt', 'currentPeriodEnd', 'gateway', 'lastPaymentId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.planId in ['essential', 'professional', 'enterprise'] &&
+        data.cycle in ['Monthly', 'Annual'] &&
+        data.status in ['trialing', 'active', 'past_due', 'expired'] &&
+        data.assetLimit is int && data.assetLimit >= 0 && data.assetLimit <= 1000000 &&
+        data.seatsLimit is int && data.seatsLimit >= 0 && data.seatsLimit <= 100000 &&
+        isStr(data.trialEndsAt, 64) &&
+        (!('currentPeriodEnd' in data) || isStr(data.currentPeriodEnd, 64)) &&
+        (!('gateway' in data) || isStr(data.gateway, 40)) &&
+        (!('lastPaymentId' in data) || isStr(data.lastPaymentId, 128)) &&
+        data.ownerUid == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['paymentId', 'gateway', 'planId', 'cycle', 'amountInr', 'currency', 'status', 'receiptSignature', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['paymentId', 'gateway', 'orderId', 'planId', 'cycle', 'amountInr', 'currency', 'status', 'receiptSignature', 'ownerUid', 'createdAt']) &&
+        isStr(data.paymentId, 128) && data.paymentId.size() >= 4 &&
+        data.gateway in ['stripe', 'razorpay'] &&
+        (!('orderId' in data) || isStr(data.orderId, 128)) &&
+        data.planId in ['essential', 'professional', 'enterprise'] &&
+        data.cycle in ['Monthly', 'Annual'] &&
+        data.amountInr is number && data.amountInr > 0 &&
+        isStr(data.currency, 10) &&
+        data.status in ['succeeded', 'pending', 'failed'] &&
+        isStr(data.receiptSignature, 256) && data.receiptSignature.size() >= 16 &&
+        data.ownerUid == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidEquipment(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'asset_tag', 'name', 'department', 'criticality', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'asset_tag', 'name', 'equipment_type', 'manufacturer', 'model',
+          'serial_number', 'cdsco_reg_no', 'iec_standard', 'department', 'location',
+          'criticality', 'status', 'contract_type', 'vendor_name', 'purchase_date',
+          'commissioning_date', 'purchase_cost', 'warranty_end', 'last_pm_date',
+          'next_pm_date', 'last_cal_date', 'next_cal_date', 'cal_sticker_no', 'notes',
+          'created_date', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.asset_tag, 64) && data.asset_tag.size() >= 1 &&
+        isStr(data.name, 160) && data.name.size() >= 1 &&
+        isStr(data.department, 80) &&
+        isStr(data.criticality, 40) &&
+        isStr(data.status, 40) &&
+        (!('equipment_type' in data) || isStr(data.equipment_type, 80)) &&
+        (!('manufacturer' in data) || isStr(data.manufacturer, 120)) &&
+        (!('model' in data) || isStr(data.model, 120)) &&
+        (!('serial_number' in data) || isStr(data.serial_number, 120)) &&
+        (!('cdsco_reg_no' in data) || isStr(data.cdsco_reg_no, 120)) &&
+        (!('iec_standard' in data) || isStr(data.iec_standard, 80)) &&
+        (!('location' in data) || isStr(data.location, 120)) &&
+        (!('contract_type' in data) || isStr(data.contract_type, 40)) &&
+        (!('vendor_name' in data) || isStr(data.vendor_name, 160)) &&
+        (!('purchase_date' in data) || isStr(data.purchase_date, 40)) &&
+        (!('commissioning_date' in data) || isStr(data.commissioning_date, 40)) &&
+        (!('purchase_cost' in data) || data.purchase_cost is number) &&
+        (!('warranty_end' in data) || isStr(data.warranty_end, 40)) &&
+        (!('last_pm_date' in data) || isStr(data.last_pm_date, 40)) &&
+        (!('next_pm_date' in data) || isStr(data.next_pm_date, 40)) &&
+        (!('last_cal_date' in data) || isStr(data.last_cal_date, 40)) &&
+        (!('next_cal_date' in data) || isStr(data.next_cal_date, 40)) &&
+        (!('cal_sticker_no' in data) || isStr(data.cal_sticker_no, 80)) &&
+        (!('notes' in data) || isStr(data.notes, 2000)) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'wo_number', 'equipment_id', 'fault_description', 'priority', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'wo_number', 'equipment_id', 'asset_tag', 'equipment_name',
+          'department', 'fault_description', 'reported_by', 'reported_at', 'priority',
+          'status', 'engineer_name', 'downtime_start', 'downtime_end', 'downtime_hours',
+          'root_cause', 'corrective_action', 'parts_used', 'verification_test',
+          'created_date', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.wo_number, 64) &&
+        isStr(data.equipment_id, 128) &&
+        isStr(data.fault_description, 2000) &&
+        isStr(data.priority, 40) &&
+        isStr(data.status, 40) &&
+        (!('asset_tag' in data) || isStr(data.asset_tag, 64)) &&
+        (!('equipment_name' in data) || isStr(data.equipment_name, 160)) &&
+        (!('department' in data) || isStr(data.department, 80)) &&
+        (!('reported_by' in data) || isStr(data.reported_by, 120)) &&
+        (!('reported_at' in data) || isStr(data.reported_at, 64)) &&
+        (!('engineer_name' in data) || isStr(data.engineer_name, 120)) &&
+        (!('downtime_start' in data) || isStr(data.downtime_start, 64)) &&
+        (!('downtime_end' in data) || isStr(data.downtime_end, 64)) &&
+        (!('downtime_hours' in data) || data.downtime_hours is number) &&
+        (!('root_cause' in data) || isStr(data.root_cause, 2000)) &&
+        (!('corrective_action' in data) || isStr(data.corrective_action, 2000)) &&
+        (!('parts_used' in data) || isStr(data.parts_used, 500)) &&
+        (!('verification_test' in data) || isStr(data.verification_test, 500)) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPmTask(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'pm_code', 'equipment_id', 'scheduled_date', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'pm_code', 'equipment_id', 'asset_tag', 'equipment_name',
+          'department', 'frequency', 'scheduled_date', 'completed_date', 'status',
+          'engineer_name', 'leakage_current_ua', 'checklist_summary', 'notes',
+          'created_date', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.pm_code, 64) &&
+        isStr(data.equipment_id, 128) &&
+        isStr(data.scheduled_date, 40) &&
+        data.status in ['Scheduled', 'Completed'] &&
+        (!('asset_tag' in data) || isStr(data.asset_tag, 64)) &&
+        (!('equipment_name' in data) || isStr(data.equipment_name, 160)) &&
+        (!('department' in data) || isStr(data.department, 80)) &&
+        (!('frequency' in data) || isStr(data.frequency, 40)) &&
+        (!('completed_date' in data) || isStr(data.completed_date, 40)) &&
+        (!('engineer_name' in data) || isStr(data.engineer_name, 120)) &&
+        (!('leakage_current_ua' in data) || data.leakage_current_ua is number) &&
+        (!('checklist_summary' in data) || isStr(data.checklist_summary, 1500)) &&
+        (!('notes' in data) || isStr(data.notes, 1500)) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCalibration(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'cal_code', 'equipment_id', 'calibration_date', 'due_date', 'result', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'cal_code', 'equipment_id', 'asset_tag', 'equipment_name',
+          'department', 'calibration_date', 'due_date', 'agency_name', 'nabl_cert_no',
+          'sticker_no', 'parameters', 'result', 'notes', 'created_date', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.cal_code, 64) &&
+        isStr(data.equipment_id, 128) &&
+        isStr(data.calibration_date, 40) &&
+        isStr(data.due_date, 40) &&
+        isStr(data.result, 40) &&
+        (!('asset_tag' in data) || isStr(data.asset_tag, 64)) &&
+        (!('equipment_name' in data) || isStr(data.equipment_name, 160)) &&
+        (!('department' in data) || isStr(data.department, 80)) &&
+        (!('agency_name' in data) || isStr(data.agency_name, 160)) &&
+        (!('nabl_cert_no' in data) || isStr(data.nabl_cert_no, 120)) &&
+        (!('sticker_no' in data) || isStr(data.sticker_no, 80)) &&
+        (!('parameters' in data) || isStr(data.parameters, 1500)) &&
+        (!('notes' in data) || isStr(data.notes, 1500)) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSafetyTest(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'test_code', 'equipment_id', 'test_date', 'result', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'test_code', 'equipment_id', 'asset_tag', 'equipment_name',
+          'department', 'safety_type', 'test_date', 'valid_until', 'analyzer_model',
+          'earth_resistance_ohm', 'enclosure_leakage_ua', 'patient_leakage_ua',
+          'tested_by', 'result', 'notes', 'created_date', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.test_code, 64) &&
+        isStr(data.equipment_id, 128) &&
+        isStr(data.test_date, 40) &&
+        isStr(data.result, 40) &&
+        (!('asset_tag' in data) || isStr(data.asset_tag, 64)) &&
+        (!('equipment_name' in data) || isStr(data.equipment_name, 160)) &&
+        (!('department' in data) || isStr(data.department, 80)) &&
+        (!('safety_type' in data) || isStr(data.safety_type, 120)) &&
+        (!('valid_until' in data) || isStr(data.valid_until, 40)) &&
+        (!('analyzer_model' in data) || isStr(data.analyzer_model, 120)) &&
+        (!('earth_resistance_ohm' in data) || data.earth_resistance_ohm is number) &&
+        (!('enclosure_leakage_ua' in data) || data.enclosure_leakage_ua is number) &&
+        (!('patient_leakage_ua' in data) || data.patient_leakage_ua is number) &&
+        (!('tested_by' in data) || isStr(data.tested_by, 120)) &&
+        (!('notes' in data) || isStr(data.notes, 1500)) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'incident_code', 'equipment_id', 'description', 'rca_status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'incident_code', 'equipment_id', 'asset_tag', 'equipment_name',
+          'department', 'incident_date', 'category', 'description', 'immediate_action',
+          'reported_by', 'rca_status', 'rca_findings', 'preventive_action',
+          'reported_to_committee', 'created_date', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.incident_code, 64) &&
+        isStr(data.equipment_id, 128) &&
+        isStr(data.description, 2000) &&
+        isStr(data.rca_status, 40) &&
+        (!('asset_tag' in data) || isStr(data.asset_tag, 64)) &&
+        (!('equipment_name' in data) || isStr(data.equipment_name, 160)) &&
+        (!('department' in data) || isStr(data.department, 80)) &&
+        (!('incident_date' in data) || isStr(data.incident_date, 40)) &&
+        (!('category' in data) || isStr(data.category, 80)) &&
+        (!('immediate_action' in data) || isStr(data.immediate_action, 2000)) &&
+        (!('reported_by' in data) || isStr(data.reported_by, 120)) &&
+        (!('rca_findings' in data) || isStr(data.rca_findings, 2000)) &&
+        (!('preventive_action' in data) || isStr(data.preventive_action, 2000)) &&
+        (!('reported_to_committee' in data) || data.reported_to_committee is bool) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBriefing(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'headline', 'summary', 'priorities', 'generated_at', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'headline', 'summary', 'priorities', 'metrics_snapshot', 'generated_at', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.headline, 500) &&
+        isStr(data.summary, 3000) &&
+        data.priorities is list &&
+        data.priorities.size() <= 10 &&
+        (data.priorities.size() == 0 || data.priorities[0] is string) &&
+        (!('metrics_snapshot' in data) || isStr(data.metrics_snapshot, 4000)) &&
+        isStr(data.generated_at, 64) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProposal(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'proposal_code', 'title', 'category', 'rationale', 'recommended_action', 'confidence', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'proposal_code', 'title', 'category', 'equipment_id',
+          'asset_tag', 'equipment_name', 'department', 'rationale', 'recommended_action',
+          'confidence', 'status', 'decided_at', 'decided_by', 'created_date',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid == request.auth.uid &&
+        isStr(data.proposal_code, 64) &&
+        isStr(data.title, 240) &&
+        isStr(data.category, 64) &&
+        isStr(data.rationale, 2000) &&
+        isStr(data.recommended_action, 1000) &&
+        data.confidence is int && data.confidence >= 0 && data.confidence <= 100 &&
+        data.status in ['Pending', 'Approved', 'Dismissed'] &&
+        (!('equipment_id' in data) || isStr(data.equipment_id, 128)) &&
+        (!('asset_tag' in data) || isStr(data.asset_tag, 64)) &&
+        (!('equipment_name' in data) || isStr(data.equipment_name, 160)) &&
+        (!('department' in data) || isStr(data.department, 80)) &&
+        (!('decided_at' in data) || isStr(data.decided_at, 64)) &&
+        (!('decided_by' in data) || isStr(data.decided_by, 120)) &&
+        (!('created_date' in data) || isStr(data.created_date, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Admin collection
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create, update, delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Private user profiles (PII isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) &&
+           incoming().role == existing().role &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'hospitalName', 'defaultWorkspaceId', 'updatedAt']))
+        );
+    }
+
+    // Workspaces root
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(workspaceId) &&
+        isVerified() &&
+        isValidWorkspace(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (existing().ownerUid == request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'seeded', 'updatedAt']))
+        );
+
+      // Subscription document
+      match /subscription/{subId} {
+        allow get: if isValidId(subId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(subId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidSubscription(incoming()) &&
+          incoming().status == 'trialing' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(subId) &&
+          isValidSubscription(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isWorkspaceOwner(workspaceId) &&
+             (incoming().status != 'active' ||
+              (('lastPaymentId' in incoming()) && incoming().lastPaymentId.size() >= 4 &&
+               ('gateway' in incoming()) && incoming().gateway in ['stripe', 'razorpay'])) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'planId', 'cycle', 'status', 'assetLimit', 'seatsLimit',
+               'currentPeriodEnd', 'gateway', 'lastPaymentId', 'updatedAt'
+             ]))
+          );
+      }
+
+      // Verified payment records (append-only)
+      match /payments/{paymentId} {
+        allow get: if isValidId(paymentId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(paymentId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidPaymentRecord(incoming()) &&
+          incoming().paymentId == paymentId &&
+          incoming().status == 'succeeded' &&
+          incoming().createdAt == request.time;
+      }
+
+      // Equipment master
+      match /equipment/{equipmentId} {
+        allow get: if isValidId(equipmentId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(equipmentId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidEquipment(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(equipmentId) &&
+          isValidEquipment(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isWorkspaceOwner(workspaceId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'asset_tag', 'name', 'equipment_type', 'manufacturer', 'model',
+               'serial_number', 'cdsco_reg_no', 'iec_standard', 'department', 'location',
+               'criticality', 'status', 'contract_type', 'vendor_name', 'purchase_date',
+               'commissioning_date', 'purchase_cost', 'warranty_end', 'last_pm_date',
+               'next_pm_date', 'last_cal_date', 'next_cal_date', 'cal_sticker_no', 'notes',
+               'updatedAt'
+             ]))
+          );
+      }
+
+      // Work orders
+      match /workOrders/{workOrderId} {
+        allow get: if isValidId(workOrderId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(workOrderId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidWorkOrder(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workOrderId) &&
+          isValidWorkOrder(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isWorkspaceOwner(workspaceId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'fault_description', 'reported_by', 'priority', 'status',
+               'engineer_name', 'downtime_start', 'downtime_end', 'downtime_hours',
+               'root_cause', 'corrective_action', 'parts_used', 'verification_test',
+               'updatedAt'
+             ]))
+          );
+      }
+
+      // PPM tasks (with terminal state lock once Completed)
+      match /pmTasks/{pmTaskId} {
+        allow get: if isValidId(pmTaskId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(pmTaskId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidPmTask(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(pmTaskId) &&
+          isValidPmTask(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isWorkspaceOwner(workspaceId) &&
+             existing().status != 'Completed' &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'frequency', 'scheduled_date', 'completed_date', 'status',
+               'engineer_name', 'leakage_current_ua', 'checklist_summary', 'notes',
+               'updatedAt'
+             ]))
+          );
+      }
+
+      // Calibrations
+      match /calibrations/{calId} {
+        allow get: if isValidId(calId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(calId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidCalibration(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+      }
+
+      // Safety tests
+      match /safetyTests/{testId} {
+        allow get: if isValidId(testId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(testId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidSafetyTest(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+      }
+
+      // Incidents
+      match /incidents/{incidentId} {
+        allow get: if isValidId(incidentId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(incidentId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidIncident(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(incidentId) &&
+          isValidIncident(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isWorkspaceOwner(workspaceId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'category', 'description', 'immediate_action', 'rca_status',
+               'rca_findings', 'preventive_action', 'reported_to_committee', 'updatedAt'
+             ]))
+          );
+      }
+
+      // Fleet briefings
+      match /briefings/{briefingId} {
+        allow get: if isValidId(briefingId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(briefingId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidBriefing(incoming()) &&
+          incoming().createdAt == request.time;
+      }
+
+      // Proposals (with terminal state lock once Approved or Dismissed)
+      match /proposals/{proposalId} {
+        allow get: if isValidId(proposalId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow list: if isVerified() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(proposalId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidProposal(incoming()) &&
+          incoming().status == 'Pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(proposalId) &&
+          isValidProposal(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isWorkspaceOwner(workspaceId) &&
+             existing().status == 'Pending' &&
+             incoming().status in ['Approved', 'Dismissed'] &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'status', 'decided_at', 'decided_by', 'updatedAt'
+             ]))
+          );
+      }
+    }
+  }
+}

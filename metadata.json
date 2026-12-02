@@ -1,0 +1,6 @@
+{
+  "name": "SunMedX Biomedical",
+  "description": "Biomedical equipment CMMS: asset history cards, breakdown and MTBF tracking, PPM, NABL calibration and IS/IEC 60601-1 electrical safety.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
