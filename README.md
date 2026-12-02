@@ -5,8 +5,8 @@ Hospital Biomedical Engineering CMMS for NABH HCO 5th & 6th Edition, NABL calibr
 ## Local Development
 
 ```bash
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Runs on `http://localhost:3000`. Configure server-side environment variables in `.env` (never commit `.env`):
@@ -26,7 +26,7 @@ npx eslint firestore.rules
 ## GitHub & Cloudflare Workers Deployment
 
 1. **Push to GitHub**:
-   Make sure the repository root contains `package.json`, `wrangler.jsonc`, `worker.ts`, `index.html`, `firebase-applet-config.json`, `firestore.rules`, and `src/`.
+   Make sure the repository root contains `package.json`, `bun.lock`, `package-lock.json`, `wrangler.jsonc`, `worker.ts`, `index.html`, `firebase-applet-config.json`, `firestore.rules`, and `src/`.
 
    ```bash
    git init
@@ -38,11 +38,10 @@ npx eslint firestore.rules
    ```
 
 2. **Cloudflare Workers Builds Settings** (when deploying from GitHub):
-   - **Build command**: `npm install && npm run build`
+   Cloudflare automatically installs dependencies using `bun install --frozen-lockfile`. Set:
+   - **Build command**: `bun run build`
    - **Deploy command**: `npx wrangler deploy`
    - **Root directory**: `/` (the directory containing `wrangler.jsonc` and `package.json`)
-
-   Note: `wrangler.jsonc` also defines a `build.command` hook so running `npx wrangler deploy` alone automatically installs missing dependencies and builds `./dist` before deploying.
 
 3. **Configure Cloudflare Worker Secrets** (all credentials remain strictly server-side):
 

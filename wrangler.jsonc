@@ -5,7 +5,7 @@
   "compatibility_date": "2025-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "build": {
-    "command": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('node_modules'))cp.execSync('npm install --no-audit --no-fund',{stdio:'inherit'});cp.execSync('npm run build',{stdio:'inherit'});\""
+    "command": "node -e \"const fs=require('fs'),cp=require('child_process');let hasBun=false;try{cp.execSync('bun --version',{stdio:'ignore'});hasBun=true;}catch{};if(!fs.existsSync('node_modules'))cp.execSync(hasBun?'bun install --frozen-lockfile':'npm install --no-audit --no-fund',{stdio:'inherit'});cp.execSync(hasBun?'bun run build':'npm run build',{stdio:'inherit'});\""
   },
   "assets": {
     "directory": "./dist",
