@@ -39,7 +39,14 @@ const PLAN_PRICING: Record<
   },
 };
 
-const EPHEMERAL_KEY_BYTES = crypto.getRandomValues(new Uint8Array(32));
+let ephemeralKeyBytes: Uint8Array | null = null;
+
+function getEphemeralKeyBytes(): Uint8Array {
+  if (!ephemeralKeyBytes) {
+    ephemeralKeyBytes = crypto.getRandomValues(new Uint8Array(32));
+  }
+  return ephemeralKeyBytes;
+}
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -104,7 +111,7 @@ async function signReceipt(env: WorkerEnv, payload: {
 }): Promise<string> {
   const secretBytes = env.PAYMENT_RECEIPT_SECRET
     ? new TextEncoder().encode(env.PAYMENT_RECEIPT_SECRET)
-    : EPHEMERAL_KEY_BYTES;
+    : getEphemeralKeyBytes();
   const canonical = `${payload.gateway}:${payload.paymentId}:${payload.uid}:${payload.planId}:${payload.cycle}:${payload.amountInr}`;
   return hmacSha256Hex(secretBytes, canonical);
 }
